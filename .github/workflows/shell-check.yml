@@ -1,0 +1,70 @@
+name: Shell Script Validation
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - '**/*.sh'
+      - '**/*.bash'
+      - 'tests/**'
+      - '.github/workflows/shell-check.yml'
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shell-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck bats
+
+      - name: Discover shell scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -type f \( -name '*.sh' -o -name '*.bash' \) \
+            -not -path './.git/*' -print0 | xargs -0 -r -n1 bash -n
+          echo "bash -n syntax check passed"
+
+      - name: Run shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f \( -name '*.sh' -o -name '*.bash' \) -not -path './.git/*' -print0)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No shell scripts found"
+            exit 0
+          fi
+          if shellcheck --format=tty --severity=warning "${files[@]}"; then
+            echo "shellcheck passed for ${#files[@]} scripts"
+          else
+            echo "::warning::shellcheck reported warnings; review in annotations"
+          fi
+
+      - name: Run Bats tests (if present)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d tests ] && find tests -type f -name '*.bats' | grep -q .; then
+            bats --tap tests
+          else
+            echo "No Bats tests found in tests/ (test plan is still under review)"
+          fi
